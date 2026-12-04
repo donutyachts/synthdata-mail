@@ -39,6 +39,12 @@ This installs the `synthdata-mail` CLI command into your virtual environment.
 The recommended approach is a `mailbox.creds` file in the project directory — it is already covered by the `.gitignore` pattern `*.creds` so it will never be accidentally committed.
 
 ```bash
+synthdata-mail init-creds        # prompts for HID number and environment
+```
+
+This creates an empty `mailbox_HID<hid>_<env>.creds` (e.g. `mailbox_HID2575_stg.creds`) with mode `600` and never overwrites an existing file. You can pass `--hid`/`--env` to skip the prompts. To create one by hand instead:
+
+```bash
 touch mailbox.creds
 chmod 600 mailbox.creds
 ```
@@ -82,7 +88,7 @@ Catches schema errors and dangling references (e.g., an email pointing to a cont
 synthdata-mail generate --dataset dataset.json --output-dir ./output/
 ```
 
-Produces `output/contacts.vcf`, `output/contacts.csv`, and `output/events.ics`. The two contacts files hold the same contacts; use whichever format the webmail's importer accepts (the CSV uses Outlook-style column names). Import contacts and events into the target webmail through its own UI (bulk import / add account features — see that product's documentation).
+Produces `output/contacts.vcf`, `output/contacts.csv`, and `output/events.ics`. Add `--language en` or `--language es` to write them to `output/en/` or `output/es/` instead, together with a copy of the dataset (`--language fr` keeps the files at the top of `output/`). The two contacts files hold the same contacts; use whichever format the webmail's importer accepts (the CSV uses Outlook-style column names). Import contacts and events into the target webmail through its own UI (bulk import / add account features — see that product's documentation).
 
 ### 4. Seed the mailbox
 

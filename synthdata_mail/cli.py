@@ -1,3 +1,6 @@
+import os
+import re
+import shutil
 import sys
 import uuid
 from pathlib import Path
@@ -41,10 +44,27 @@ def validate(dataset: str):
 # generate
 # ---------------------------------------------------------------------------
 
+LANGUAGE_SUBDIRS = {"en", "es"}
+
+
+def resolve_output_dir(output_dir: str, language: str | None) -> Path:
+    """Return the directory generated files go to: <output_dir>/<lang>/ for en/es, else <output_dir>."""
+    out = Path(output_dir)
+    if language and language.lower() in LANGUAGE_SUBDIRS:
+        return out / language.lower()
+    return out
+
+
 @cli.command()
 @click.option("--dataset", required=True, help="Path to dataset.json")
 @click.option("--output-dir", default="./output", show_default=True, help="Output directory")
-def generate(dataset: str, output_dir: str):
+@click.option(
+    "--language",
+    type=click.Choice(["en", "es", "fr"], case_sensitive=False),
+    default=None,
+    help="Dataset language. en/es write to <output-dir>/<language>/ along with a copy of the dataset.",
+)
+def generate(dataset: str, output_dir: str, language: str | None):
     """Generate contacts.vcf, contacts.csv and events.ics from a validated dataset."""
     data, errors = validate_and_report(dataset)
     if errors:
@@ -52,7 +72,7 @@ def generate(dataset: str, output_dir: str):
             click.echo(f"ERROR: {err}", err=True)
         sys.exit(1)
 
-    out = Path(output_dir)
+    out = resolve_output_dir(output_dir, language)
     n_contacts = write_contacts_vcf(data["contacts"], out / "contacts.vcf")
     write_contacts_csv(data["contacts"], out / "contacts.csv")
     n_events = write_events_ics(data["events"], data["contacts"], out / "events.ics")
@@ -60,6 +80,70 @@ def generate(dataset: str, output_dir: str):
     click.echo(f"Written: {out / 'contacts.vcf'} ({n_contacts} contacts)")
     click.echo(f"Written: {out / 'contacts.csv'} ({n_contacts} contacts)")
     click.echo(f"Written: {out / 'events.ics'} ({n_events} events)")
+
+    if out != Path(output_dir):
+        src = Path(dataset)
+        dest = out / src.name
+        if not (dest.exists() and dest.samefile(src)):
+            shutil.copy2(src, dest)
+        click.echo(f"Written: {dest} (dataset copy)")
+
+
+# ---------------------------------------------------------------------------
+# init-creds
+# ---------------------------------------------------------------------------
+
+CREDS_TEMPLATE = """\
+# IMAP credentials for HID{hid} ({env}). Fill in the values below.
+server=
+username=
+password=
+"""
+
+
+def normalize_creds_inputs(hid: str, env: str) -> tuple[str, str]:
+    """Validate and normalize the HID number and environment typed by the user.
+
+    Returns (hid, env) ready to drop into mailbox_HID{hid}_{env}.creds.
+    Raises click.BadParameter with a helpful message on bad input.
+    """
+    hid = hid.strip()
+    if hid.upper().startswith("HID"):
+        hid = hid[3:].strip()
+    if not hid.isdigit():
+        raise click.BadParameter(f"HID must be a number (e.g. 2575), got {hid!r}.")
+
+    env = env.strip().lower()
+    env = {"staging": "stg", "production": "prod", "development": "dev"}.get(env, env)
+    if not re.fullmatch(r"[a-z0-9]+", env):
+        raise click.BadParameter(f"Environment must be letters/digits only (e.g. stg, prod), got {env!r}.")
+    return hid, env
+
+
+@cli.command("init-creds")
+@click.option("--hid", prompt="HID number", help="Hosting ID number, e.g. 2575")
+@click.option("--env", "env", prompt="Environment", help="Environment, e.g. stg or prod")
+@click.option("--dir", "directory", default=".", show_default=True, help="Directory to create the file in")
+def init_creds(hid: str, env: str, directory: str):
+    """Create an empty mailbox_HID<hid>_<env>.creds file (mode 600) to fill in."""
+    try:
+        hid, env = normalize_creds_inputs(hid, env)
+    except click.BadParameter as e:
+        click.echo(f"ERROR: {e.message}", err=True)
+        sys.exit(1)
+
+    path = Path(directory) / f"mailbox_HID{hid}_{env}.creds"
+    try:
+        # O_EXCL: never overwrite an existing creds file; 0o600 from the start, no chmod race.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        click.echo(f"ERROR: {path} already exists — not overwriting it.", err=True)
+        sys.exit(1)
+    with os.fdopen(fd, "w") as f:
+        f.write(CREDS_TEMPLATE.format(hid=hid, env=env))
+
+    click.echo(f"Created {path} (mode 600). Fill in server, username and password, then use:")
+    click.echo(f"  synthdata-mail seed --dataset <dataset.json> --creds-file {path}")
 
 
 # ---------------------------------------------------------------------------
