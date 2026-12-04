@@ -168,3 +168,56 @@ class TestDateDistributionFixture:
         for email in data["emails"]:
             dt = datetime.fromisoformat(email["timestamp"].replace("Z", "+00:00"))
             assert dt < now, f"Email {email['email_id']} has future timestamp: {dt}"
+
+
+class TestGenerateLanguageSubdirs:
+    @pytest.mark.parametrize("lang", ["en", "es", "ES"])
+    def test_en_es_write_to_language_subfolder_with_dataset_copy(self, runner, tmp_path, lang):
+        dataset = FIXTURES / "valid_dataset.json"
+        result = runner.invoke(
+            cli, ["generate", "--dataset", str(dataset), "--output-dir", str(tmp_path), "--language", lang]
+        )
+        assert result.exit_code == 0, result.output
+        sub = tmp_path / lang.lower()
+        for name in ("contacts.vcf", "contacts.csv", "events.ics", dataset.name):
+            assert (sub / name).exists(), name
+        assert (sub / dataset.name).read_bytes() == dataset.read_bytes()
+        assert not (tmp_path / "contacts.vcf").exists()
+
+    def test_fr_writes_to_output_root_without_dataset_copy(self, runner, tmp_path):
+        result = runner.invoke(
+            cli,
+            ["generate", "--dataset", str(FIXTURES / "valid_dataset.json"), "--output-dir", str(tmp_path), "--language", "fr"],
+        )
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / "contacts.vcf").exists()
+        assert not (tmp_path / "valid_dataset.json").exists()
+
+    def test_dataset_already_in_subfolder_is_not_copied_onto_itself(self, runner, tmp_path):
+        sub = tmp_path / "es"
+        sub.mkdir()
+        dataset = sub / "dataset.json"
+        dataset.write_bytes((FIXTURES / "valid_dataset.json").read_bytes())
+        result = runner.invoke(
+            cli, ["generate", "--dataset", str(dataset), "--output-dir", str(tmp_path), "--language", "es"]
+        )
+        assert result.exit_code == 0, result.output
+
+
+class TestInitCreds:
+    def test_creates_file_with_pattern_and_mode_600(self, runner, tmp_path):
+        result = runner.invoke(cli, ["init-creds", "--dir", str(tmp_path)], input="1234\nstg\n")
+        assert result.exit_code == 0, result.output
+        path = tmp_path / "mailbox_HID1234_stg.creds"
+        assert path.exists()
+        assert oct(path.stat().st_mode & 0o777) == "0o600"
+        content = path.read_text()
+        for key in ("server=", "username=", "password="):
+            assert key in content
+
+    def test_refuses_to_overwrite_existing_file(self, runner, tmp_path):
+        path = tmp_path / "mailbox_HID1234_stg.creds"
+        path.write_text("password=keep-me\n")
+        result = runner.invoke(cli, ["init-creds", "--hid", "1234", "--env", "stg", "--dir", str(tmp_path)])
+        assert result.exit_code == 1
+        assert path.read_text() == "password=keep-me\n"
